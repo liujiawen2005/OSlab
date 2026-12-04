@@ -8,8 +8,7 @@
 | **小组成员** | 2411820-刘家文、2414004-王乐、2413994-陈宇凡 |
 | **完成日期** | 2026-12-3 |
 | **代码分支** | [OSlab / lab5](https://github.com/liujiawen2005/OSlab/tree/lab5) |
-| **代码核对版本** | [4d9a39d](https://github.com/liujiawen2005/OSlab/commit/4d9a39d0e449d18b66cc2c30356b2521e4610bcc) |
-| **代码目录** | [GitHub 源码](https://github.com/liujiawen2005/OSlab/tree/lab5/code) · [本地源码](../code/) |
+| **代码目录** | [GitHub 源码](https://github.com/liujiawen2005/OSlab/tree/lab5/code) 
 | **演示评分** | `make grade` 共 13 个用例，每项的 `check result` 和 `check output` 均为 `OK`，截图总分为 **130/130** |
 
 ### 小组分工
@@ -25,7 +24,7 @@
 1. 理解第一个用户进程的创建过程，掌握用户程序从内核镜像中的 ELF 到可在 U 态运行的进程映像所需的步骤。
 2. 掌握 `ecall`、Trap、系统调用分发和 `sret` 之间的关系，理解参数传递、权限检查和返回值回填。
 3. 理解 `fork`、`exec`、`exit`、`wait` 等操作如何改变进程状态、地址空间及父子关系。
-4. 用源码、用户程序和自动评分结果对照检查系统调用、进程调度和资源回收。 [实验目的](http://oslab.mobisys.top/lab2026/_book/lab5/lab5_1_goals.html)
+4. 用源码、用户程序和自动评分结果对照检查系统调用、进程调度和资源回收。 
 
 ## 二、实验环境
 
@@ -40,16 +39,16 @@
 
 | 成员 | AI 编程工具 | 底层模型 | 备注 |
 | --- | --- | --- | --- |
-| 2414004-王乐 | Cursor | 豆包 | 提示词见功能模块一、四 |
-| 2411820-刘家文 | codex | gpt-6 | 核对提示词见 4.5.4 节 |
-| 2413994-陈宇凡 | Cursor | Claude Opus 5.5 | 提示词见功能模块二、三 |
+| 2414004-王乐 | Cursor | 豆包 |  |
+| 2411820-刘家文 | codex | gpt-6 |  |
+| 2413994-陈宇凡 | Cursor | Claude Opus 5.5 |  |
 
 
 ## 三、实验整体逻辑分析
 
 ### 3.1 本章节的逻辑主线
 
-Lab4 已经能让调度器从 `idleproc` 切换到内核线程 `initproc`。Lab5 在这套 PCB、调度和页表基础上，为用户程序建立独立的地址空间和用户栈。用户程序在 U 态执行，需要内核服务时通过 `ecall` 进入 S 态。内核在处理系统调用、异常或时钟中断后，从当前 Trap 帧恢复寄存器，返回用户态继续执行。若当前任务需要退出或让出 CPU，内核可在返回前先交给调度器。 [Lab5 练习](http://oslab.mobisys.top/lab2026/_book/lab5/lab5_2_1_exercises.html)
+Lab4 已经能让调度器从 `idleproc` 切换到内核线程 `initproc`。Lab5 在这套 PCB、调度和页表基础上，为用户程序建立独立的地址空间和用户栈。用户程序在 U 态执行，需要内核服务时通过 `ecall` 进入 S 态。内核在处理系统调用、异常或时钟中断后，从当前 Trap 帧恢复寄存器，返回用户态继续执行。若当前任务需要退出或让出 CPU，内核可在返回前先交给调度器。
 
 ~~~text
 内核初始化 → proc_init → idleproc 调度 initproc
