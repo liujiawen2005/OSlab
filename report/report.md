@@ -917,7 +917,7 @@ code/、tools/grade.sh 和 make grade 截图一致。
 | 调度和参数检查 | `yield`、`badarg` | 2 项通过 |
 | 退出、终止和进程复制 | `exit`、`spin`、`forktest` | 3 项通过 |
 
-![Lab5 make grade 自动评分，13 个用例通过，总分 130/130](../images/lab5-make-grade.png)
+![Lab5 make grade 自动评分，13 个用例通过，总分 130/130](/images/lab5-make-grade.png)
 
 截图开头的 `testbss.c:29` 数组越界警告对应测试程序主动进行的越界写入。该用例先检查 BSS 零初始化和正常读写，随后执行越界测试，截图中它的两项检查均为 `OK`。 [testbss 源码](../code/user/testbss.c)
 
