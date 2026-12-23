@@ -86,6 +86,7 @@ void switch_to(struct context *from, struct context *to);
 //lab4 请补充你在lab4中的代码
 
 //lab5 function2 YOUR CODE update alloc_proc
+//lab6 function1-1 YOUR CODE update alloc_proc
 static struct proc_struct *
 alloc_proc(void)
 {
@@ -96,6 +97,12 @@ alloc_proc(void)
         proc->state = PROC_UNINIT;
         proc->pid = -1;
         proc->pgdir = boot_pgdir_pa;
+        proc->rq = NULL;
+        list_init(&(proc->run_link));
+        proc->time_slice = 0;
+        skew_heap_init(&(proc->lab6_run_pool));
+        proc->lab6_stride = 0;
+        proc->lab6_priority = 0;
     }
     return proc;
 }
@@ -989,3 +996,13 @@ void proc_run(struct proc_struct *proc)
 
 
 
+
+// For lab6, set the process's priority (bigger value will get more CPU time)
+void lab6_set_priority(uint32_t priority)
+{
+    cprintf("set priority to %d\n", priority);
+    if (priority == 0)
+        current->lab6_priority = 1;
+    else
+        current->lab6_priority = priority;
+}
