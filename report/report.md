@@ -44,11 +44,13 @@
 | 项目 | 内容 |
 | --- | --- |
 | 目标架构 | RV64，Sv39 分页，内核虚拟基址 `0xFFFFFFFFC0200000`，物理装载地址 `0x80200000` |
-| 交叉工具链 | `riscv64-unknown-elf-gcc` 10.2.0、GNU Make、Python 3 |
-| 模拟平台 | `qemu-system-riscv64` 6.2.0，`-machine virt`，128MB RAM，OpenSBI v0.9 `fw_dynamic` |
+| 交叉工具链 | `riscv64-unknown-elf-gcc` 10.2.0（WSL 复核使用 13.2.0）、GNU Make、Python 3 |
+| 模拟平台 | `qemu-system-riscv64` 6.2.0（WSL 复核使用 8.2.2），`-machine virt`，128MB RAM，OpenSBI `fw_dynamic` |
 | 评分方式 | `make grade`：复制源码到临时目录，注入 `tools/test_lab6.c`，构建 `priority` 用例并运行 `tools/grade.sh` |
 
-**本机环境适配说明。** 课程原始 Lab6 骨架的 `Makefile` 和 `tools/grade.sh` 使用 `-device loader,file=bin/ucore.img,addr=0x80200000` 装载内核。本机 QEMU 6.2 的 `-bios default` 在仅使用 loader 时把 OpenSBI 的下一跳地址设为 0，内核不会启动；沿用 Lab5 分支的做法改为 `-kernel bin/ucore.img` 后 OpenSBI 能正确跳转到 `0x80200000`。另外本机未安装 `riscv64-unknown-elf-gdb`，因此评分脚本中 `run_qemu()` 在无 GDB 时改为 `wait $pid` 等待 QEMU 运行到 `initproc exit.` 自动退出，并把 `default_timeout` 调整为 120 秒以适应两核 TCG 模拟。上述适配只影响本机运行方式，不改变课程给出的测试用例和判定条件。
+**本机环境适配说明。** 课程原始 Lab6 骨架的 `Makefile` 和 `tools/grade.sh` 使用 `-device loader,file=bin/ucore.img,addr=0x80200000` 装载内核。本机 QEMU 6.2 的 `-bios default` 在仅使用 loader 时把 OpenSBI 的下一跳地址设为 0，内核不会启动；沿用 Lab5 分支的做法改为 `-kernel bin/ucore.img` 后 OpenSBI 能正确跳转到 `0x80200000`。另外本机未安装 `riscv64-unknown-elf-gdb`，因此评分脚本中 `run_qemu()` 在无 GDB 时改为 `wait $pid` 等待 QEMU 运行到 `initproc exit.` 自动退出，并把 `default_timeout` 调整为 120 秒以适应两核 TCG 模拟。
+
+**QEMU 8.2 / OpenSBI 1.3 兼容性修复。** 在 WSL Ubuntu 24.04（QEMU 8.2.2、OpenSBI v1.3、`riscv64-unknown-elf-gcc` 13.2.0）复核时，内核在打印任何信息前就卡住，`-d int` 显示 `exec_page_fault epc=0x8020003c`：写入 `satp` 后立即在物理 PC 取指，而原启动页表只映射了高虚拟地址。为此在 `kern/init/entry.S` 的 `boot_page_table_sv39` 中增加第 2 项（`0x80000000` 的 1GB 身份映射）。启动后又在 `check_boot_pgdir()` 的 `strcpy((void *)0x100, ...)` 处出现 `store_page_fault`：QEMU 8.2 按 Sv39 规范检查非叶 PTE 的保留位，而 `get_pte()` 原本给非叶 PTE 设置了 `PTE_U`。修改 `kern/mm/pmm.c`：`get_pte()` 创建非叶 PTE 只使用 `PTE_V`，`check_pgdir()` 对应断言改为检查 `PTE_V && !PTE_U`；同时在 `page_insert()` 创建叶子 PTE 时显式置 `PTE_A | PTE_D`，避免 Svade 语义下的 Accessed/Dirty 缺位置位异常。上述修复在 QEMU 6.2 与 8.2 上均通过 `make grade` 60/60。
 
 ---
 
@@ -93,7 +95,8 @@ kern_init()
 
 | 改动文件 | 与原始骨架的主要差异 |
 | --- | --- |
-| `kern/mm/default_pmm.c`、`kern/mm/pmm.c`、`kern/mm/vmm.c` | 补回 Lab2 物理页管理、Lab4/5 的 `page_remove/page_insert/copy_range/print_pgdir/dup_mmap` 等前序实验代码 |
+| `kern/init/entry.S` | 启动页表增加 `0x80000000` 身份映射，兼容 QEMU 8.x / OpenSBI 1.3 写 `satp` 后的首次取指 |
+| `kern/mm/default_pmm.c`、`kern/mm/pmm.c`、`kern/mm/vmm.c` | 补回 Lab2 物理页管理、Lab4/5 的 `page_remove/page_insert/copy_range/print_pgdir/dup_mmap` 等前序实验代码；`get_pte()` 非叶 PTE 去掉保留的 `PTE_U`，`page_insert()` 叶子 PTE 增加 `PTE_A/PTE_D`，兼容 QEMU 8.2 |
 | `kern/process/proc.c` | 补回 Lab4/5 进程管理代码；在 `alloc_proc()` 中增加 Lab6 的六个调度字段初始化；保留 `lab6_set_priority()` |
 | `kern/process/switch.S`、`kern/trap/trapentry.S` | 补回 Lab4 上下文切换寄存器保存/恢复与 Lab3/5 的 `SAVE_ALL/RESTORE_ALL`、Trap 入口返回 |
 | `kern/trap/trap.c` | 补回 Lab3/5 的 `interrupt_handler()` 与 `exception_handler()`；时钟分支改为 `sched_class_proc_tick(current)`；去掉 `print_ticks()` 中 `DEBUG_GRADE` 提前 `panic("EOT")` 的代码 |

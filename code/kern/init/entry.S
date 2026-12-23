@@ -57,8 +57,11 @@ bootstacktop:
 # 分配 4KiB 内存给预设的三级页表
 boot_page_table_sv39:
     # 0xffffffff_c0000000 map to 0x80000000 (1G)
-    # 前 511 个页表项均设置为 0 ，因此 V=0 ，意味着是空的(unmapped)
-    .zero 8 * 511
+    # 第 2 项保留 0x80000000 的身份映射：QEMU 8.x/OpenSBI 1.3 下
+    # 写入 satp 后取指仍使用物理 PC，需要该映射避免立即 page fault
+    .zero 8 * 2
+    .quad (0x80000 << 10) | 0xcf # identity map 0x80000000
+    .zero 8 * (511 - 3)
     # 设置最后一个页表项，PPN=0x80000，标志位 VRWXAD 均为 1
     .quad (0x80000 << 10) | 0xcf # VRWXAD
 
