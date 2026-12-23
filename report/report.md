@@ -23,9 +23,9 @@
 
 | 成员 | AI 编程工具 | 底层模型 | 备注 |
 | --- | --- | --- | --- |
-| 2411820-刘家文 | 豆包 | 豆包 | 负责核对框架接口与最终代码 |
+| 2411820-刘家文 | codex | gpt6.3 | 负责核对框架接口与最终代码 |
 | 2414004-王乐 | Cursor | Claude | 负责 RR 模块与对比实验 |
-| 2413994-陈宇凡 | 豆包 | 豆包 | 负责 Stride 模块与优先级实验 |
+| 2413994-陈宇凡 | Cursor | Claude Opus 5.5 | 负责 Stride 模块与优先级实验 |
 
 ---
 
@@ -48,7 +48,7 @@
 | 模拟平台 | `qemu-system-riscv64` 6.2.0（WSL 复核使用 8.2.2），`-machine virt`，128MB RAM，OpenSBI `fw_dynamic` |
 | 评分方式 | `make grade`：复制源码到临时目录，注入 `tools/test_lab6.c`，构建 `priority` 用例并运行 `tools/grade.sh` |
 
-**本机环境适配说明。** 课程原始 Lab6 骨架的 `Makefile` 和 `tools/grade.sh` 使用 `-device loader,file=bin/ucore.img,addr=0x80200000` 装载内核。本机 QEMU 6.2 的 `-bios default` 在仅使用 loader 时把 OpenSBI 的下一跳地址设为 0，内核不会启动；沿用 Lab5 分支的做法改为 `-kernel bin/ucore.img` 后 OpenSBI 能正确跳转到 `0x80200000`。另外本机未安装 `riscv64-unknown-elf-gdb`，因此评分脚本中 `run_qemu()` 在无 GDB 时改为 `wait $pid` 等待 QEMU 运行到 `initproc exit.` 自动退出，并把 `default_timeout` 调整为 120 秒以适应两核 TCG 模拟。
+**本机环境适配说明。** 课程原始 Lab6 骨架的 `Makefile` 和 `tools/grade.sh` 使用 `-device loader,file=bin/ucore.img,addr=0x80200000` 装载内核。本机 QEMU 6.2 的 `-bios default` 在仅使用 loader 时把 OpenSBI 的下一跳地址设为 0，内核不会启动；沿用 Lab5 分支的做法改为 `-kernel bin/ucore.img` 后 OpenSBI 能正确跳转到 `0x80200000`。另外本机未安装 `riscv64-unknown-elf-gdb`，因此评分脚本中 `run_qemu()` 在无 GDB 时改为 `wait $pid` 等待 QEMU 运行到 `initproc exit.` 自动退出，并把 `default_timeout` 调整为 120 秒以适应单核 TCG 模拟。
 
 **QEMU 8.2 / OpenSBI 1.3 兼容性修复。** 在 WSL Ubuntu 24.04（QEMU 8.2.2、OpenSBI v1.3、`riscv64-unknown-elf-gcc` 13.2.0）复核时，内核在打印任何信息前就卡住，`-d int` 显示 `exec_page_fault epc=0x8020003c`：写入 `satp` 后立即在物理 PC 取指，而原启动页表只映射了高虚拟地址。为此在 `kern/init/entry.S` 的 `boot_page_table_sv39` 中增加第 2 项（`0x80000000` 的 1GB 身份映射）。启动后又在 `check_boot_pgdir()` 的 `strcpy((void *)0x100, ...)` 处出现 `store_page_fault`：QEMU 8.2 按 Sv39 规范检查非叶 PTE 的保留位，而 `get_pte()` 原本给非叶 PTE 设置了 `PTE_U`。修改 `kern/mm/pmm.c`：`get_pte()` 创建非叶 PTE 只使用 `PTE_V`，`check_pgdir()` 对应断言改为检查 `PTE_V && !PTE_U`；同时在 `page_insert()` 创建叶子 PTE 时显式置 `PTE_A | PTE_D`，避免 Svade 语义下的 Accessed/Dirty 缺位置位异常。上述修复在 QEMU 6.2 与 8.2 上均通过 `make grade` 60/60。
 
@@ -58,7 +58,7 @@
 
 ### 3.1 本章节的逻辑主线
 
-Lab2～Lab5 已经完成了物理内存管理、虚拟内存管理、内核线程与用户进程。但在 Lab5 中，调度器还是在 `sched.c` 的 `schedule()` 里直接扫描 `proc_list`，按 FIFO 找下一个 `PROC_RUNNABLE` 进程，调度策略与调度框架混在一起。
+Lab2～Lab5 已经完成了物理内存管理、虚拟内存管理、内核线程与用户进程。但在 Lab5 中，调度器还是在 `sched.c` 的 `schedule()` 里直接扫描 `proc_list`，从 `current` 之后循环找下一个 `PROC_RUNNABLE` 进程，调度策略与调度框架混在一起。
 
 Lab6 把调度器拆成两层：`kern/schedule/sched.c` 只保留通用调度框架和调度点，具体的入队、出队、选进程、处理时间片等策略全部交给 `struct sched_class` 的函数指针。进程控制块新增 `rq`、`run_link`、`time_slice`、`lab6_run_pool`、`lab6_stride`、`lab6_priority` 六个字段；时钟中断不再直接写 `need_resched = 1`，而是调用统一的 `sched_class_proc_tick(current)`，由当前调度类决定如何消耗时间片。在这个框架下分别实现链表方式的 RR 调度器和斜堆方式的 Stride 调度器，最后在 `sched_init()` 中把当前调度类切换为 `stride_sched_class`。
 
@@ -211,7 +211,7 @@ update interrupt_handler” 标记处完成 Lab6 更新：
 
 **（2）`lab5` 与 `lab6` 中 `struct run_queue` 的差异及原因**
 
-Lab5 的 FIFO 调度没有独立的 `run_queue` 抽象，`schedule()` 直接遍历全局 `proc_list` 找 `PROC_RUNNABLE` 进程。Lab6 引入了由调度类管理的 `struct run_queue`，包含：
+Lab5 的简单轮转调度没有独立的 `run_queue` 抽象，`schedule()` 直接遍历全局 `proc_list` 找 `PROC_RUNNABLE` 进程。Lab6 引入了由调度类管理的 `struct run_queue`，包含：
 - `run_list`：双向循环链表头，供 RR 调度器组织就绪队列；
 - `proc_num`：队列中的进程数量；
 - `max_time_slice`：单个进程一次入队可运行的最大时间片；
@@ -238,7 +238,7 @@ kern_init()
        ├─ sched_class->init(rq)  → stride_init(rq)：run_list 置空、lab6_run_pool=NULL、proc_num=0
        └─ cprintf("sched class: %s\n", sched_class->name)
   → proc_init()
-       ├─ alloc_proc() 创建 idleproc（pid=0、state=RUNNABLE、need_resched=1）
+       ├─ alloc_proc() 创建 idleproc（随后 proc_init() 设置 pid=0、state=RUNNABLE、need_resched=1）
        ├─ kernel_thread(init_main...) 创建 initproc，wakeup_proc 将 initproc 入队
   → clock_init() → intr_enable() → cpu_idle() → schedule()
 ```
@@ -279,7 +279,7 @@ kern_init()
         └────────────────────────────────────────────────────┘
 ```
 
-`need_resched` 是“需要重新调度”的延迟标志：时钟中断只负责在时间片耗尽时把它置 1，并不在中断处理函数内部直接切换进程；真正的 `schedule()` 统一放在 Trap 返回用户态之前（`trap()` 中 `!in_kernel && current->need_resched`）或 `cpu_idle()` 循环中执行。这样既避免在中断上下文中做复杂上下文切换，又保证用户进程在时间片用完后一定会在下一次返回用户态前被抢占。`idleproc` 没有其他进程可运行时也会设置 `need_resched = 1`，使 `cpu_idle()` 不断调用 `schedule()` 检查新就绪进程。
+`need_resched` 是“需要重新调度”的延迟标志：时钟中断只负责在时间片耗尽时把它置 1，并不在中断处理函数内部直接切换进程；时钟中断触发的 `schedule()` 放在 Trap 返回用户态之前（`trap()` 中 `!in_kernel && current->need_resched`）或 `cpu_idle()` 循环中执行；`do_wait()`、`do_exit()` 等阻塞路径也会直接调用 `schedule()`。这样既避免在中断上下文中做复杂上下文切换，又保证用户进程在时间片用完后一定会在下一次返回用户态前被抢占。`idleproc` 没有其他进程可运行时也会设置 `need_resched = 1`，使 `cpu_idle()` 不断调用 `schedule()` 检查新就绪进程。
 
 **（6）调度算法切换机制**
 
@@ -341,7 +341,7 @@ kern_init()
 - Lab5：`wakeup_proc()` 只把睡眠/未初始化进程的状态改为 `PROC_RUNNABLE` 并清 `wait_state`，不把进程放入任何队列；因为 Lab5 的 `schedule()` 每次直接遍历全局 `proc_list` 查找可运行进程。
 - Lab6：`wakeup_proc()` 在 `proc != current` 时必须调用 `sched_class_enqueue(proc)`，把新唤醒进程交给当前调度类入队（RR 放队尾，Stride 插入斜堆）；`current` 自己继续运行，等 `schedule()` 时再按状态决定是否入队。
 
-为什么必须改：如果 Lab6 仍只改状态而不 `enqueue`，RR 的 `run_list` 里就不会出现刚被 `wakeup_proc()` 唤醒的进程（例如 `do_fork()` 产生的子进程、`do_wait()` 唤醒的父进程），`pick_next()` 只能从旧队列取进程，新进程可能永远得不到调度，甚至队列为空时系统只运行 `idleproc`。同理，若 `interrupt_handler()` 不改为调用 `sched_class_proc_tick(current)` 而直接写 `need_resched = 1`，`time_slice` 永远不会减少，RR 就退化为非抢占的 FIFO，Stride 也无法按时间片重新选择进程。把调度状态更新交给调度类接口，正是 Lab6 框架解耦的关键。
+为什么必须改：如果 Lab6 仍只改状态而不 `enqueue`，RR 的 `run_list` 里就不会出现刚被 `wakeup_proc()` 唤醒的进程（例如 `do_fork()` 产生的子进程、`do_wait()` 唤醒的父进程），`pick_next()` 只能从旧队列取进程，新进程可能永远得不到调度，甚至队列为空时系统只运行 `idleproc`。同理，若 `interrupt_handler()` 不改为调用 `sched_class_proc_tick(current)` 而直接写 `need_resched = 1`，`time_slice` 永远不会减少，5 tick 的时间片设置失效，系统会退化为每个 tick（10ms）都触发一次调度；RR 仍会轮转，Stride 也仍会按 `stride` 选择进程，只是都不再按设计的时间片粒度运行。把调度状态更新交给调度类接口，正是 Lab6 框架解耦的关键。
 
 #### RR 优缺点与时间片大小的影响
 
@@ -407,7 +407,7 @@ libs/skew_heap.h 的斜堆优先队列和 kern/schedule/sched.h 的 struct sched
 
 #### 提示词要点与生成结果分析
 
-提示词明确覆盖了四类要求：① **调度规则**：每次选 `stride` 最小者，被选进程 `stride += BIG_STRIDE / priority`，`time_slice` 以 `max_time_slice` 为上限并在 tick 中递减；② **数据结构**：用 `lab6_run_pool` 作为斜堆节点、`rq->lab6_run_pool` 作为堆根，入队/出队/取最小分别对应 `skew_heap_insert`/`skew_heap_remove`/`le2proc(rq->lab6_run_pool, ...)`，并说明 Stride 不使用 `run_link`；③ **溢出处理**：指出必须用 `(int32_t)(a-b)` 而非直接 `a < b`，并给出 `BIG_STRIDE = 0x7FFFFFFF` 的依据；④ **框架接口**：五个函数签名、结构体注册、`sched_init()` 切换。AI 生成结果整体满足要求；实际调试中还修正了 `stride_dequeue` 可能误用 `list_empty(&proc->run_link)` 的问题（测试桩里 `run_link` 未初始化为自环，Stride 也不依赖它），以及 `priority == 0` 时除零/步长为 0 的边界。
+提示词明确覆盖了四类要求：① **调度规则**：每次选 `stride` 最小者，被选进程 `stride += BIG_STRIDE / priority`，`time_slice` 以 `max_time_slice` 为上限并在 tick 中递减；② **数据结构**：用 `lab6_run_pool` 作为斜堆节点、`rq->lab6_run_pool` 作为堆根，入队/出队/取最小分别对应 `skew_heap_insert`/`skew_heap_remove`/`le2proc(rq->lab6_run_pool, ...)`，并说明 Stride 不使用 `run_link`；③ **溢出处理**：指出必须用 `(int32_t)(a-b)` 而非直接 `a < b`，并给出 `BIG_STRIDE = 0x7FFFFFFF` 的依据；④ **框架接口**：五个函数签名、结构体注册、`sched_init()` 切换。AI 生成结果满足主要功能要求，但 Stride 模块内没有直接使用 `assert`（只 include 了 `assert.h`），`skew_heap_init()` 也是在 `alloc_proc()` 和 `skew_heap_insert()` 中调用，与提示词的字面要求存在这处细节差异；实际调试中还修正了 `stride_dequeue` 可能误用 `list_empty(&proc->run_link)` 的问题（测试桩里 `run_link` 未初始化为自环，Stride 也不依赖它），以及 `priority == 0` 时除零/步长为 0 的边界。
 
 #### 提问 1：证明 `STRIDE_MAX – STRIDE_MIN <= PASS_MAX`
 
@@ -420,7 +420,7 @@ libs/skew_heap.h 的斜堆优先队列和 kern/schedule/sched.h 的 struct sched
 
 #### 提问 2：32 位无符号 `stride` 下 `BIG_STRIDE` 的取值
 
-ucore 中 `lab6_stride` 是 `uint32_t`。由提问 1，任意两进程 `stride` 之差（按模运算理解）不超过 `PASS_max = BIG_STRIDE / min_priority ≤ BIG_STRIDE`。我们通过 `(int32_t)(a - b)` 的符号比较理论大小：当 `0 ≤ a - b ≤ 2^31 - 1` 时差转为正数，正确表示 a > b；当差值发生回绕表示成负数时表示 a < b。为此需要 `BIG_STRIDE ≤ 2^31 - 1`，且 `BIG_STRIDE` 足够大以区分不同优先级的步长。通常取 `BIG_STRIDE = 0x7FFFFFFF`（2^31 - 1）。这样即使两个 stride 一个接近 2^32、一个很小（发生回绕），它们的无符号差模 2^32 后仍在 `[0, BIG_STRIDE]` 范围内，用有符号解释符号正确，不会把 98 与 65535 的大小关系判错（16 位例子同理）。其中优先级 `priority ≥ 1` 保证步长 `BIG_STRIDE / priority` 有效。
+ucore 中 `lab6_stride` 是 `uint32_t`。由提问 1，任意两进程 `stride` 之差（按模运算理解）不超过 `PASS_max = BIG_STRIDE / min_priority ≤ BIG_STRIDE`。我们通过 `(int32_t)(a - b)` 的符号比较理论大小：当 `0 ≤ a - b ≤ 2^31 - 1` 时差转为正数，正确表示 a > b；当差值发生回绕表示成负数时表示 a < b。为此需要 `BIG_STRIDE ≤ 2^31 - 1`，且 `BIG_STRIDE` 足够大以区分不同优先级的步长。通常取 `BIG_STRIDE = 0x7FFFFFFF`（2^31 - 1）。这样即使两个 stride 一个接近 2^32、一个很小（发生回绕），它们的无符号差模 2^32 后转为 `int32_t`，仍落在 `[-BIG_STRIDE, BIG_STRIDE]` 内，用有符号解释符号正确，不会把 98 与 65535 的大小关系判错（16 位例子同理）。其中优先级 `priority ≥ 1` 保证步长 `BIG_STRIDE / priority` 有效。
 
 #### 为什么 Stride 分配的时间片数目与优先级成正比
 
@@ -430,7 +430,7 @@ ucore 中 `lab6_stride` 是 `uint32_t`。由提问 1，任意两进程 `stride` 
 
 1. **`syscall()` 位置导致的编译错误**：把 Lab5 的 `sys_exit` 等函数和 `syscall()` 迁移进 Lab6 `syscall.c` 时，`syscall()` 被放在 `syscalls[]` 与 `NUM_SYSCALLS` 定义之前，编译器报 `NUM_SYSCALLS undeclared`。将 `syscall()` 移到 `syscalls[]` 和 `#define NUM_SYSCALLS` 之后即通过。
 2. **`DEBUG_GRADE` 提前结束 `priority`**：骨架的 `print_ticks()` 在 `#ifdef DEBUG_GRADE` 下于第 100 个 tick 打印 `End of Test.` 并 `panic("EOT: kernel seems ok.")`。`make grade` 编译时会加 `-DDEBUG_GRADE`，而 `priority` 需要运行 2000ms（约 200 个 tick），结果在第一个 100 tick 就被 panic 终止，日志缺少 `all user-mode processes have quit.` 和 `init check memory pass.`。删去 `print_ticks()` 中的 `DEBUG_GRADE` 提前 panic 代码（保留每 100 tick 正常打印）后，`priority` 可完整运行。
-3. **Stride 测试桩的 `run_link` 未初始化**：`tools/test_lab6.c` 对 mock 进程只做了 `memset` 和 `skew_heap_init(&lab6_run_pool)`，并未 `list_init(&run_link)`。若 `stride_enqueue/dequeue` 中像 RR 一样断言 `list_empty(&proc->run_link)` 会解引用空指针。Stride 只用斜堆节点，因此移除了对 `run_link` 的依赖。
+3. **Stride 测试桩的 `run_link` 未初始化**：`tools/test_lab6.c` 对 mock 进程只做了 `memset` 和 `skew_heap_init(&lab6_run_pool)`，并未 `list_init(&run_link)`。若 `stride_enqueue/dequeue` 中像 RR 一样断言 `list_empty(&proc->run_link)` 会因 `run_link` 未初始化为自环而触发断言失败。Stride 只用斜堆节点，因此移除了对 `run_link` 的依赖。
 4. **优先级为 0 的防护**：`alloc_proc()` 中 `lab6_priority` 初值为 0，进程可能在被 `lab6_set_priority()` 设置前就入队/被选中。在 `stride_enqueue()` 和 `stride_pick_next()` 中将 0 视为 1，避免除零和步长为 0 导致 stride 不前进。
 5. **本机 QEMU/评分脚本适配**：见“实验环境”说明，`-device loader` 在 QEMU 6.2 下 OpenSBI 不跳转，改为 `-kernel`；评分脚本无 gdb 时无法通过 `-S` 暂停方式控制 QEMU，改为等待 QEMU 自行运行到 initproc exit 退出。
 
@@ -458,7 +458,7 @@ Total Score: 60/60
 其中：
 - `[Test RR Scheduler] PASS`：验证 `default_sched_class` 的类名、五个接口非空、`RR_init` 清零计数并设置 `MAX_TIME_SLICE`、入队设置时间片、`pick_next` 取队首、`proc_tick` 扣时间片并置 `need_resched`、`dequeue` 计数归零。
 - `[Test Stride Scheduler] PASS`：验证 `stride_sched_class` 类名与接口、`stride_init` 的 `lab6_run_pool == NULL`、两进程入堆后 `pick_next` 选最小 stride 的进程并增加其 stride、`proc_tick` 与 `dequeue` 后堆空。
-- `check output`：验证启动日志中的 `memory management: default_pmm_manager`、`check_alloc_page() succeeded!`、`check_pgdir() succeeded!`、`check_boot_pgdir() succeeded!`、`kmalloc_init() succeeded!`、`check_vma_struct() succeeded!`、`check_vmm() succeeded.`、`++ setup timer interrupts` 等公共输出，以及 `priority` 用例的 `kernel_execve: pid = 2, name = "priority".`、`set priority to 5..1`、`all user-mode processes have quit.`、`init check memory pass.` 等。
+- `check output`：验证启动日志中的 `memory management: default_pmm_manager`、`check_alloc_page() succeeded!`、`check_pgdir() succeeded!`、`check_boot_pgdir() succeeded!`、`kmalloc_init() succeeded!`、`check_vma_struct() succeeded!`、`check_vmm() succeeded.`、`++ setup timer interrupts` 等公共输出；`priority` 用例的 `kernel_execve: pid = 2, name = "priority".`、`set priority to 5..1`、`all user-mode processes have quit.`、`init check memory pass.` 等则由 `default_check()` 中 30 分的 `check_regexps "$@"` 分组检查（对应 `make grade` 输出里 `-check result` 下方的单独 `OK`）。
 
 ### 5.2 调度现象对比
 
@@ -467,7 +467,7 @@ Total Score: 60/60
 | 调度器 | `sched class` | 子进程 acc（pid 3→7） | `sched result` | 结论 |
 | --- | --- | --- | --- | --- |
 | Round Robin | `RR_scheduler` | 684000, 668000, 664000, 672000, 672000 | `1 1 1 1 1` | 各进程时间片均等，与优先级无关 |
-| Stride | `stride_scheduler` | 340000, 504000, 668000, 812000, 1012000 | `1 1 2 2 3` | 优先级越高累计执行越多，大致按优先级比例分配 |
+| Stride | `stride_scheduler` | 340000, 504000, 668000, 812000, 1000000 | `1 1 2 2 3` | 优先级越高累计执行越多，大致按优先级比例分配 |
 
 Stride 下完整关键输出：
 
@@ -497,7 +497,7 @@ kernel panic at kern/process/proc.c:549:
     initproc exit.
 ```
 
-`main` 进程自身优先级被设为 6，但它 fork 后进入 `wait` 睡眠，不参与 CPU 竞争。Stride 下各子进程的 `acc` 增量约为 170000×优先级（除最高优先级略有波动），与理论成正比关系；由于 `MAX_TIME 2000` 与实际计时粒度、启动开销，`sched result` 归一化为 `1 1 2 2 3`，与指导书示例一致。末尾 `kernel panic ... initproc exit.` 是 `initproc` 正常完成所有用户进程回收后主动退出触发的预期提示，不属于 `user panic`，评分脚本也允许该行。
+`main` 进程自身优先级被设为 6，但它 fork 后进入 `wait` 睡眠，不参与 CPU 竞争。Stride 下各子进程的 `acc` 随优先级提高而单调增加，相邻优先级约相差 14 万～19 万；但各值还带有约 17 万的固定偏移，因此 `acc` 与优先级并非从原点开始的严格正比关系，2s 窗口内尚未完全收敛到 `1:2:3:4:5`。由于 `MAX_TIME 2000` 与实际计时粒度、启动开销，`sched result` 归一化为 `1 1 2 2 3`，与指导书示例一致。末尾 `kernel panic ... initproc exit.` 是 `initproc` 正常完成所有用户进程回收后主动退出触发的预期提示，不属于 `user panic`，评分脚本也允许该行。
 
 ### 5.3 其他验证
 
